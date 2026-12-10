@@ -36,12 +36,15 @@ def canonicalize_message(msg, signature, replace_text_part):
         raise mobile_choice.UnsafeSignature('Cannot modify cryptographically protected message')
     parts = [(p, p.get_content()) for p in mobile_choice.body_parts(result)]
     removed, staged = [], []
+    import trailing_signature
+    trailing = []  # client signatures found AFTER the quoted history
     recognition = {'text': '\n'.join(signature['_recognition_emails'])}
     templates = signature['_known_signatures']
     for part, body in parts:
         if not isinstance(body, str) or part.get_content_subtype() != 'html':
             continue
         updated = mobile_choice.remove_client_html(body, recognition, removed)
+        updated = trailing_signature.remove_html(updated, recognition, trailing)
         parser = mobile_choice.SignatureSpans(updated)
         parser.feed(updated); parser.close()
         current, history = updated[:parser.current_end], updated[parser.current_end:]
@@ -59,6 +62,7 @@ def canonicalize_message(msg, signature, replace_text_part):
         for template in templates:
             updated = mobile_choice.remove_client_plain(updated, template)
         updated = mobile_choice.remove_client_plain(updated, recognition, removed)
+        updated = trailing_signature.remove_plain(updated, trailing)
         staged.append((part, updated))
     for part, updated in staged:
         if updated != part.get_content():

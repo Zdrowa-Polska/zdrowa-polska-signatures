@@ -93,6 +93,7 @@ def main():
         temp=args.base/(name+'.profile-sync-next');temp.write_text(content)
         temp.chmod(0o644);os.replace(temp,args.base/name)
     here=Path(__file__).resolve().parent
+    shutil.copy2(here/'trailing_signature.py',args.base/'trailing_signature.py')
     shutil.copy2(here/'profile_runtime.py',args.base/'profile_runtime.py')
     shutil.copy2(here/'profile_sync.py',args.base/'profile_sync.py')
     shutil.copy2(here/'profile_delivery.py',args.base/'profile_delivery.py')

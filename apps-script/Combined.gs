@@ -20,6 +20,7 @@ const ZP_CONFIG = Object.freeze({
   TEST_LINKEDIN: 'https://www.linkedin.com/in/dhyk/',
   FACEBOOK_URL: '',
   YOUTUBE_URL: '',
+  GMAIL_SIGNATURE_FROM_GATEWAY: true,
 
   GMAIL_SCOPE: 'https://www.googleapis.com/auth/gmail.settings.basic',
   EXTRA_GMAIL_SCOPE: 'https://www.googleapis.com/auth/gmail.settings.basic https://www.googleapis.com/auth/gmail.settings.sharing',
@@ -777,7 +778,8 @@ function syncExtraSendAsMapping_(mapping) {
   }
 
   const photoUrl = syncPhoto_(sourceUser);
-  const desiredHtml = buildSignatureHtml_(sourceUser, photoUrl);
+  // Signature source = Signature Gateway only. Gmail signature is kept empty.
+  const desiredHtml = ZP_CONFIG.GMAIL_SIGNATURE_FROM_GATEWAY ? '' : buildSignatureHtml_(sourceUser, photoUrl);
   const desiredHash = textHash_(desiredHtml);
 
   const props = PropertiesService.getScriptProperties();
@@ -913,7 +915,8 @@ function disableExtraSendAs() {
 
 function syncEnabledUser_(user) {
   const photoUrl = syncPhoto_(user);
-  const desiredHtml = buildSignatureHtml_(user, photoUrl);
+  // Signature source = Signature Gateway only. Gmail signature is kept empty.
+  const desiredHtml = ZP_CONFIG.GMAIL_SIGNATURE_FROM_GATEWAY ? '' : buildSignatureHtml_(user, photoUrl);
   const desiredHash = textHash_(desiredHtml);
 
   const props = PropertiesService.getScriptProperties();

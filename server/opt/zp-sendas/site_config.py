@@ -11,10 +11,14 @@ GROUP_SENDER = 'administracja@zdrowapolskagroup.pl'
 # Original pilot sender of the Workspace route (always allowed, even before the first profile sync).
 PILOT_SENDER = 'dhyk@zdrowapolskagroup.pl'
 
-# Clinic mailboxes with their own gateway module on the Workspace route.
-CLINIC_GATEWAYS = {
-    'lublin@zdrowapolskagroup.pl': 'lublin_gateway',
-    'krynki@zdrowapolskagroup.pl': 'krynki_gateway',
+# Clinic mailboxes on the Workspace route, all handled by clinic_gateway.py.
+# Mailbox -> display name (also the slug of /etc/zp-<slug>-gateway.json and
+# /etc/zp-<slug>-access.json, /var/lib/zp-<slug>-gateway). To add a clinic: one line
+# here + those files + its entry in /opt/zp-signature-gateway/signatures.json +
+# its address in the Google Admin rule "Signature Gateway - ambulatoria - bez petli".
+CLINICS = {
+    'lublin@zdrowapolskagroup.pl': 'Lublin',
+    'krynki@zdrowapolskagroup.pl': 'Krynki',
 }
 
 # External mailboxes that send *as* an employee ("Send mail as" via SMTP). Their own

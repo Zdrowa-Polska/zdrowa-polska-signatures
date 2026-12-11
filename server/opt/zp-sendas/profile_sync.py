@@ -53,6 +53,8 @@ def compile_snapshot(source, previous, login_map, seed_signatures=None):
                 raise ValueError('Missing rendered signature')
             if len(p['html']) > 200000 or len(p['text']) > 100000:
                 raise ValueError('Signature exceeds limit')
+            import signature_policy
+            signature_policy.check(p['html'], p.get('email', identity[:8]))
         if identity not in bindings:
             # Bootstrap only a currently configured login; never reassign a previously owned login.
             candidates = {login for email in emails for login in login_map.get(email, '').split(',')

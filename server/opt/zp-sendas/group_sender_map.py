@@ -15,7 +15,8 @@ import urllib.request
 from pathlib import Path
 
 SCOPE = 'https://www.googleapis.com/auth/admin.directory.group.member.readonly'
-GROUP = 'administracja@zdrowapolskagroup.pl'
+import site_config
+GROUP = site_config.GROUP_SENDER
 GROUP_ID = '0111kx3o4d52liy'
 MEMBER = 'magdakowarchol@gmail.com'
 

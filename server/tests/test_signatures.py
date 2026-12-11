@@ -83,6 +83,22 @@ class SignatureCases(unittest.TestCase):
         self.assertLess(h.index(TITLE), h.index('gmail_quote'))
         self.assertIn('OLDSIG', p)
 
+    def test_decision_is_logged(self):
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.run_case('after_quote', EXT)
+            self.run_case('after_quote', INT)
+            self.run_case('after_quote', EXT, '[bez-podpisu]')
+        log = buf.getvalue()
+        self.assertIn('DECISION action=signed from=' + ME + ' rcpt_internal=1 rcpt_external=1', log)
+        self.assertIn('DECISION action=internal:no-signature', log)
+        self.assertIn('DECISION action=optout', log)
+
+    def test_plain_signature_above_polish_quote(self):
+        o, h, p = self.run_case('no_client_sig', EXT)
+        self.assertLess(p.index(TITLE), p.index('napisał(a):'))
+
     def test_reply_gmail_signature_before_quote(self):
         o, h, p = self.run_case('before_quote', EXT); self.check(h, p, 1)
 

@@ -32,9 +32,15 @@ for p in "${PAIRS[@]}"; do
   CHANGED+=("$p")
   echo "DIFF  $dst"
 done
-echo "${#CHANGED[@]} file(s) differ from the repository."
-if [ "$MODE" = "--check" ]; then [ ${#CHANGED[@]} -eq 0 ]; exit $?; fi
-[ ${#CHANGED[@]} -eq 0 ] && { echo "Nothing to deploy."; exit 0; }
+# Files deleted from the repository that must also disappear from the server.
+REMOVE=()
+while read -r dst; do
+  case "$dst" in ''|'#'*) continue;; esac
+  [ -e "$dst" ] && { REMOVE+=("$dst"); echo "REMOVE $dst"; }
+done < "$S/removed-files.txt"
+echo "${#CHANGED[@]} file(s) differ from the repository, ${#REMOVE[@]} obsolete file(s) to remove."
+if [ "$MODE" = "--check" ]; then [ $(( ${#CHANGED[@]} + ${#REMOVE[@]} )) -eq 0 ]; exit $?; fi
+[ $(( ${#CHANGED[@]} + ${#REMOVE[@]} )) -eq 0 ] && { echo "Nothing to deploy."; exit 0; }
 
 echo "== Running tests"
 ( cd "$S/opt/zp-sendas" && python3 -m unittest discover -s "$S/tests" -t "$S/tests" ) || { echo "Tests failed, nothing installed."; exit 1; }
@@ -45,6 +51,7 @@ restore() {
   echo "!! Deployment failed, restoring backup $BK"
   for p in "${CHANGED[@]}"; do dst="${p##*|}"
     if [ -f "$BK$dst" ]; then cp -p "$BK$dst" "$dst"; else rm -f "$dst"; fi; done
+  for dst in "${REMOVE[@]}"; do [ -f "$BK$dst" ] && cp -p "$BK$dst" "$dst"; done
   systemctl daemon-reload; postfix reload || true; systemctl restart $SERVICES || true
   exit 1
 }
@@ -61,6 +68,10 @@ for p in "${CHANGED[@]}"; do
   fi
 done
 
+for dst in "${REMOVE[@]}"; do
+  mkdir -p "$BK$(dirname "$dst")"; cp -p "$dst" "$BK$dst"; rm -f "$dst"
+done
+
 trap restore ERR
 systemctl daemon-reload
 postfix check
@@ -74,4 +85,4 @@ for port in 10027 10028 10029; do
   ss -ltn | grep -q "127.0.0.1:$port " || { echo "Port $port is not listening"; false; }
 done
 trap - ERR
-echo "== Deployed ${#CHANGED[@]} file(s). Backup: $BK"
+echo "== Deployed ${#CHANGED[@]} file(s), removed ${#REMOVE[@]}. Backup: $BK"

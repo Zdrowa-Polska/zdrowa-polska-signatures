@@ -29,7 +29,7 @@ class SiteConfig(unittest.TestCase):
 
     def test_route_constants(self):
         self.assertEqual(wr.PILOT, 'dhyk@zdrowapolskagroup.pl')
-        self.assertEqual(set(site_config.CLINIC_GATEWAYS.values()), {'lublin_gateway', 'krynki_gateway'})
+        self.assertEqual(set(site_config.CLINICS.values()), {'Lublin', 'Krynki'})
         self.assertEqual(site_config.GROUP_SENDER, 'administracja@zdrowapolskagroup.pl')
 
 

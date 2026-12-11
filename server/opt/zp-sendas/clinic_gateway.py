@@ -1,7 +1,9 @@
-"""Krynki only. Caller MUST authenticate the Google Workspace route first.
+"""Shared gateway for all clinic mailboxes listed in site_config.CLINICS.
 
-Separate from Test Skoki. No message bodies are persisted. Default installation
-is synthetic-only and does not authorize ordinary patient correspondence.
+Caller MUST authenticate the Google Workspace route first. Every clinic gets
+exactly the same rules; only its mailbox, display name, config file and state
+directory differ. No message bodies are persisted. A clinic without an approved
+live config stays synthetic-only.
 """
 import hashlib
 from contextlib import closing
@@ -17,10 +19,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
-OWNER = 'krynki@zdrowapolskagroup.pl'
-CONFIG = Path('/etc/zp-krynki-gateway.json')
 CLINIC_CONFIG = Path('/opt/zp-signature-gateway/signatures.json')
-STATE = Path('/var/lib/zp-krynki-gateway')
 SAFE = {'from', 'to', 'cc', 'date', 'subject', 'message-id', 'in-reply-to',
         'references', 'mime-version', 'content-type', 'content-transfer-encoding',
         'content-disposition', 'content-language'}
@@ -29,6 +28,25 @@ ADDRESS = re.compile(r'[^\s<>@]+@[^\s<>@]+')
 
 class Rejected(ValueError):
     pass
+
+
+class Clinic:
+    """One clinic mailbox; files follow /etc/zp-<slug>-gateway.json, /var/lib/zp-<slug>-gateway."""
+    def __init__(self, owner, name):
+        self.owner = str(owner).lower()
+        self.name = name
+        self.slug = name.lower()
+        if not re.fullmatch(r'[a-z0-9]+', self.slug) or not ADDRESS.fullmatch(self.owner):
+            raise ValueError('Invalid clinic definition')
+        self.config = Path('/etc/zp-%s-gateway.json' % self.slug)
+        self.state = Path('/var/lib/zp-%s-gateway' % self.slug)
+
+
+def clinic_for(mailbox):
+    import site_config
+    mailbox = str(mailbox or '').lower()
+    name = site_config.CLINICS.get(mailbox)
+    return Clinic(mailbox, name) if name else None
 
 
 def one_address(msg, header):
@@ -55,48 +73,51 @@ def attachment_hashes(msg):
     return sorted(found)
 
 
-def fresh_access():
+def fresh_access(clinic):
+    NAME = clinic.name
     # Authenticated route data stays in this process: only identity settings are
     # sent to the helper. No message body, recipient or attachment is passed.
     try:
         result = subprocess.run(
-            ['/opt/zp-clinic-access/venv/bin/python', '-B', '/opt/zp-sendas/krynki_access.py'],
+            ['/opt/zp-clinic-access/venv/bin/python', '-B', '/opt/zp-sendas/clinic_access.py', clinic.slug],
             capture_output=True, text=True, timeout=25, check=True,
             env={'PATH':'/usr/bin:/bin','PYTHONDONTWRITEBYTECODE':'1'})
         proof = json.loads(result.stdout)
-        validate_access(proof)
+        validate_access(clinic, proof)
         return proof
     except Exception:
-        raise TemporarilyUnavailable('Krynki access verification unavailable') from None
+        raise TemporarilyUnavailable(NAME + ' access verification unavailable') from None
 
 
 class TemporarilyUnavailable(RuntimeError):
     pass
 
 
-def validate_access(proof):
+def validate_access(clinic, proof):
+    OWNER, NAME = clinic.owner, clinic.name
     if not isinstance(proof, dict) or proof.get('owner') != OWNER or not isinstance(proof.get('owner_id'), str) or not proof['owner_id']:
-        raise Rejected('Krynki access proof invalid')
+        raise Rejected(NAME + ' access proof invalid')
     manager = proof.get('manager', '')
     if not isinstance(manager, str) or not re.fullmatch(r'[a-z0-9._+\-]+@zdrowapolskagroup\.pl', manager) or manager == OWNER:
-        raise Rejected('Krynki manager invalid')
+        raise Rejected(NAME + ' manager invalid')
     actors = proof.get('actors')
     if not isinstance(actors, dict) or any(not isinstance(email, str) or not re.fullmatch(r'[a-z0-9._+\-]+@zdrowapolskagroup\.pl', email) or not isinstance(uid, str) or not uid or email == OWNER for email, uid in actors.items()):
-        raise Rejected('Krynki delegates invalid')
+        raise Rejected(NAME + ' delegates invalid')
 
 
-def prepare(data, envelope, recipients, config, access=None):
+def prepare(clinic, data, envelope, recipients, config, access=None):
+    OWNER, NAME = clinic.owner, clinic.name
     msg = BytesParser(policy=policy.SMTP).parsebytes(data)
     if config.get('owner') != OWNER or str(envelope).lower() != OWNER or one_address(msg, 'From') != OWNER:
-        raise Rejected('Outside Krynki mailbox')
+        raise Rejected('Outside ' + NAME + ' mailbox')
     mode = config.get('mode')
     if mode not in ('synthetic', 'live') or mode == 'live' and config.get('live_approved') is not True:
-        raise Rejected('Krynki working mode not approved')
+        raise Rejected(NAME + ' working mode not approved')
     dynamic = config.get('dynamic_delegates') is True
     if mode == 'live' and not dynamic:
         raise Rejected('Fresh Google delegation required in live mode')
     if dynamic:
-        validate_access(access)
+        validate_access(clinic, access)
         manager, delegates = access['manager'], set(access['actors'])
     else:
         manager, delegates = config['manager'], set(config['delegates'])
@@ -106,16 +127,16 @@ def prepare(data, envelope, recipients, config, access=None):
     subject = str(msg.get('Subject', ''))
     report = (config.get('reports_enabled') is True and
               targets == {manager} and
-              bool(re.fullmatch(r'Krynki — raport Gmail — \d{2}-\d{2}-\d{4}', subject)))
+              bool(re.fullmatch(re.escape(NAME) + r' — raport Gmail — \d{2}-\d{2}-\d{4}', subject)))
     if report:
         if one_address(msg, 'To') != manager or msg.get_all('Cc') or msg.get_all('Bcc'):
             raise Rejected('Report recipient mismatch')
     if mode == 'synthetic' and not report:
-        if not targets <= set(config['synthetic_recipients']) or not re.sub(r'^(?:(?:Re|Fwd|Fw|Odp):\s*)+', '', subject, flags=re.I).startswith('[PILOT] Krynki '):
-            raise Rejected('Krynki synthetic controls only')
+        if not targets <= set(config['synthetic_recipients']) or not re.sub(r'^(?:(?:Re|Fwd|Fw|Odp):\s*)+', '', subject, flags=re.I).startswith('[PILOT] ' + NAME + ' '):
+            raise Rejected(NAME + ' synthetic controls only')
     actor = OWNER if report and not msg.get_all('Sender') else one_address(msg, 'Sender')
     if actor not in delegates and not (report and actor == OWNER):
-        raise Rejected('Unrecognized Krynki delegate')
+        raise Rejected('Unrecognized ' + NAME + ' delegate')
     ids = msg.get_all('Message-ID', [])
     message_id = str(ids[0]).strip() if len(ids) == 1 else ''
     if not re.fullmatch(r'<[^\s<>]+@[^\s<>]+>', message_id):
@@ -152,9 +173,9 @@ def prepare(data, envelope, recipients, config, access=None):
     return msg, record, attachments
 
 
-def signature(clinic):
+def signature(clinic, OWNER, NAME):
     if clinic.get('email') != OWNER:
-        raise Rejected('Krynki signature identity mismatch')
+        raise Rejected(NAME + ' signature identity mismatch')
     website = 'https://zdrowapolskagroup.pl/'
     return {
         'text': '\n'.join([clinic['name'], clinic['address'], 'Tel. ' + clinic['phone'], 'Email: ' + OWNER, website]),
@@ -167,7 +188,8 @@ def signature(clinic):
     }
 
 
-def record_prepared(database, record, payload):
+def record_prepared(database, record, payload, NAME):
+    OWNER = record['owner']
     digest = hashlib.sha256(payload).hexdigest()
     with closing(sqlite3.connect(database, timeout=15)) as db, db:
         db.execute('PRAGMA synchronous=FULL')
@@ -176,22 +198,23 @@ def record_prepared(database, record, payload):
         if record.get('actor_id'):
             pin = db.execute('SELECT directory_id FROM actor_identities WHERE email=?', (record['actor'],)).fetchone()
             if pin and pin[0] != record['actor_id']:
-                raise Rejected('Krynki account identity changed; administrator review required')
+                raise Rejected(NAME + ' account identity changed; administrator review required')
             db.execute('INSERT OR IGNORE INTO actor_identities VALUES (?,?)', (record['actor'], record['actor_id']))
         old = db.execute('SELECT actor,payload_sha256 FROM authors WHERE owner=? AND message_id=?', (OWNER, record['message_id'])).fetchone()
         if old and old != (record['actor'], digest):
-            raise Rejected('Conflicting Krynki author or payload')
+            raise Rejected('Conflicting ' + NAME + ' author or payload')
         db.execute('INSERT OR IGNORE INTO authors VALUES (?,?,?,?,?)', (OWNER, record['message_id'], record['actor'], digest, datetime.now(timezone.utc).isoformat()))
 
 
-def handle(mailfrom, recipients, data, employee):
+def handle(clinic, mailfrom, recipients, data, employee):
+    OWNER, NAME = clinic.owner, clinic.name
     try:
-        config = json.loads(CONFIG.read_text())
-        access = fresh_access() if config.get('dynamic_delegates') is True else None
-        msg, record, attachments = prepare(data, mailfrom, recipients, config, access)
+        config = json.loads(clinic.config.read_text())
+        access = fresh_access(clinic) if config.get('dynamic_delegates') is True else None
+        msg, record, attachments = prepare(clinic, data, mailfrom, recipients, config, access)
         import signature_optout
-        clinic = json.loads(CLINIC_CONFIG.read_text())[OWNER]
-        sig = signature(clinic)
+        clinic_data = json.loads(CLINIC_CONFIG.read_text())[OWNER]
+        sig = signature(clinic_data, OWNER, NAME)
         # API reports already carry the same clinic signature for direct internal
         # delivery. Do not append another one if Google also routes the report.
         has_report_signature = record['kind'] == 'report' and any(
@@ -202,11 +225,11 @@ def handle(mailfrom, recipients, data, employee):
         final = msg.as_bytes(policy=policy.SMTP)
         if attachment_hashes(BytesParser(policy=policy.SMTP).parsebytes(final)) != attachments:
             raise Rejected('Attachment changed during processing')
-        record_prepared(STATE / 'authors.sqlite', record, final)
+        record_prepared(clinic.state / 'authors.sqlite', record, final, NAME)
     except Rejected as error:
-        return '550 5.7.1 Krynki: ' + str(error)
+        return '550 5.7.1 ' + NAME + ': ' + str(error)
     except Exception:
-        return '451 4.3.0 Krynki preparation unavailable; retry later'
+        return '451 4.3.0 ' + NAME + ' preparation unavailable; retry later'
     employee.reinject(mailfrom, recipients, final)
-    print('Krynki: prepared and handed to relay', flush=True)
+    print(NAME + ': prepared and handed to relay', flush=True)
     return None

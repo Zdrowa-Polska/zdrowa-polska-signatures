@@ -1,0 +1,16 @@
+[Unit]
+Description=Read-only daily Gateway mail metadata summary
+After=network-online.target postfix.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/zp-daily-audit/gateway_daily_source.py --send
+User=root
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/zp-daily-audit
+ProtectHome=yes
+TimeoutStartSec=180
+

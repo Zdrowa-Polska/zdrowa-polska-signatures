@@ -1,0 +1,12 @@
+[Unit]
+Description=Zdrowa Polska Signature Gateway
+After=network.target postfix.service
+
+[Service]
+Type=simple
+ExecStart=/opt/zp-signature-gateway/venv/bin/python /opt/zp-signature-gateway/filter.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

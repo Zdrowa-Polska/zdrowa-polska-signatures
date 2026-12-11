@@ -1,0 +1,19 @@
+[Unit]
+Description=Zdrowa Polska local delivery failure notifications
+After=network.target
+[Service]
+Type=simple
+User=zp-sendas
+Group=zp-sendas
+WorkingDirectory=/opt/zp-sendas
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/zp-sendas/dsn_notification.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+[Install]
+WantedBy=multi-user.target

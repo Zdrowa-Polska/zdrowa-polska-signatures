@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily mail summary before the Google-hosted report
+
+[Timer]
+OnCalendar=*-*-* 07:45:00 Europe/Warsaw
+Persistent=true
+AccuracySec=30s
+Unit=zp-daily-audit-source.service
+
+[Install]
+WantedBy=timers.target

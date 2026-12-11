@@ -1,0 +1,6 @@
+# Live paths of files that were deleted from the repository.
+# deploy.sh backs each one up and removes it from the server (never secrets or data).
+/opt/zp-sendas/lublin_gateway.py
+/opt/zp-sendas/krynki_gateway.py
+/opt/zp-sendas/lublin_access.py
+/opt/zp-sendas/krynki_access.py

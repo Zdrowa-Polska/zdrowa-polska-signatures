@@ -50,13 +50,13 @@ class WorkspacePilotServer(employee.SubmissionSignatureServer):
         unified_allowed = profile_runtime.allowed_senders()
         if unified_allowed is not None:
             allowed = unified_allowed
-        allowed.update(site_config.CLINIC_GATEWAYS)
+        allowed.update(site_config.CLINICS)
         if not authenticate_route(msg, str(mailfrom or ''), token, allowed):
             return '550 5.7.1 Workspace pilot route authentication failed'
-        gateway = site_config.CLINIC_GATEWAYS.get(str(mailfrom or '').lower())
-        if gateway:
-            import importlib
-            return importlib.import_module(gateway).handle(mailfrom, rcpttos, employee.smtp_bytes(msg), employee)
+        import clinic_gateway
+        clinic = clinic_gateway.clinic_for(mailfrom)
+        if clinic:
+            return clinic_gateway.handle(clinic, mailfrom, rcpttos, employee.smtp_bytes(msg), employee)
         # This gateway changes the signed body and removes the private route key.
         # SES signs the resulting message; do not forward invalid upstream proofs.
         for header in ('DKIM-Signature', 'ARC-Seal', 'ARC-Message-Signature',

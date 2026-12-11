@@ -24,8 +24,12 @@ def authenticate_route(msg, envelope, token, allowed_senders=None):
     if len(values) != 1 or not keys:
         return False
     supplied = str(values[0]).strip().encode()
-    if not any(hmac.compare_digest(supplied, k.encode()) for k in keys):
+    match = [i for i, k in enumerate(keys) if hmac.compare_digest(supplied, k.encode())]
+    if not match:
         return False
+    if len(keys) > 1:
+        # During key rotation: shows when Google has switched to the new key (slot 2).
+        print('ROUTE_KEY_MATCH slot=%d of %d' % (match[0] + 1, len(keys)), flush=True)
     del msg[ROUTE_HEADER]
     return True
 

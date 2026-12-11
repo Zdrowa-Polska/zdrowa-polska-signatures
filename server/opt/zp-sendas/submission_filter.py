@@ -1,4 +1,5 @@
 import recipient_policy
+import site_config
 import signature_optout
 #!/usr/bin/env python3
 import gateway_safety
@@ -125,22 +126,31 @@ def remove_source_html_signature(body, current_end):
     spans = []
     for start, end in parser.spans:
         block = body[start:end].lower()
-        if ("vitagramma" in block and "dg@vitagramma.com" in block
-                and "zdrowa polska" not in block):
+        if "zdrowa polska" in block:
+            continue
+        if any(src['company'].lower() in block and src['mailbox'].lower() in block
+               for src in site_config.SOURCE_MAILBOXES):
             spans.append((start, end))
     for start, end in sorted(spans, reverse=True):
         body = body[:start] + body[end:]
     return body, bool(spans)
 
 
+def _source_plain_pattern(src):
+    esc = re.escape
+    return (
+        r"^Best regards,?[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+        r"\*?" + esc(src['name']) + r"\*?[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+        + esc(src['company']) + r"[ \t]*\r?\n" + esc(src['title']) + r"[ \t]*\r?\n"
+        r"mob\.[^\r\n]*\r?\n"
+        r"e-mail:[ \t]*" + esc(src['mailbox']) + r"[ \t]*\r?\n"
+        + esc(src['site']) + r"[ \t]*(?:\r?\n|$)"
+    )
+
+
 SOURCE_PLAIN_SIGNATURE = re.compile(
-    r"(?im)^Best regards,?[ \t]*\r?\n(?:[ \t]*\r?\n)*"
-    r"\*?Dmytro Hyk\*?[ \t]*\r?\n(?:[ \t]*\r?\n)*"
-    r"Vitagramma[ \t]*\r?\nCEO[ \t]*\r?\n"
-    r"mob\.[^\r\n]*\r?\n"
-    r"e-mail:[ \t]*dg@vitagramma\.com[ \t]*\r?\n"
-    r"www\.vitagramma\.com[ \t]*(?:\r?\n|$)"
-)
+    "|".join("(?:%s)" % _source_plain_pattern(src) for src in site_config.SOURCE_MAILBOXES) or r"(?!x)x",
+    re.IGNORECASE | re.MULTILINE)
 
 
 def insert_html_signature(body, signature):
@@ -181,17 +191,29 @@ def insert_html_signature(body, signature):
     return body + decorated, True
 
 
+def plain_quote_positions(body):
+    """Start offsets of quoted history in a plain-text body.
+
+    Besides the generic patterns, use the same boundary as signature removal
+    (mobile_choice.plain_current_end): it recognises Gmail's Polish attribution
+    wrapped over two lines ("... <a@b.pl>\nnapisał(a):"), which the line-based
+    patterns miss, so the signature lands above the quote, not below it.
+    """
+    positions = [m.start() for pattern in PLAIN_QUOTE_PATTERNS for m in [pattern.search(body)] if m]
+    import mobile_choice
+    end = mobile_choice.plain_current_end(body)
+    if end < len(body):
+        positions.append(end)
+    return positions
+
+
 def insert_plain_signature(body, signature):
-    positions = []
-    for pattern in PLAIN_QUOTE_PATTERNS:
-        match = pattern.search(body)
-        if match:
-            positions.append(match.start())
+    positions = plain_quote_positions(body)
 
     current_end = min(positions) if positions else len(body)
     current, removed = SOURCE_PLAIN_SIGNATURE.subn("", body[:current_end])
     body = current + body[current_end:]
-    positions = [match.start() for pattern in PLAIN_QUOTE_PATTERNS for match in [pattern.search(body)] if match]
+    positions = plain_quote_positions(body)
     current_end = min(positions) if positions else len(body)
     if already_has_signature(body[:current_end]):
         return body, bool(removed)
@@ -288,6 +310,14 @@ def apply_signature(msg, signature):
     return changed
 
 
+def log_decision(action, msg=None, sender='', rcpttos=()):
+    """One line per message: what the gateway did and why (no bodies, no full addresses)."""
+    ext = sum(1 for r in rcpttos if not str(r).lower().endswith('@' + CORPORATE_DOMAIN))
+    mid = str(msg.get('Message-ID', '')).strip()[:200] if msg is not None else ''
+    print('DECISION action=%s from=%s rcpt_internal=%d rcpt_external=%d msgid=%s'
+          % (action, sender or '-', len(rcpttos) - ext, ext, mid or '-'), flush=True)
+
+
 def reinject(mailfrom, rcpttos, payload):
     with smtplib.SMTP(REINJECT_HOST, REINJECT_PORT, timeout=30) as client:
         gateway_safety.send_atomic(client, mailfrom, rcpttos, payload)
@@ -308,17 +338,21 @@ class SubmissionSignatureServer(smtpd.SMTPServer):
     def handle_parsed_message(self, mailfrom, rcpttos, msg):
         addresses = getaddresses([str(msg.get("From", ""))])
         if len(msg.get_all("From", [])) != 1 or len(addresses) != 1:
+            log_decision('rejected:from', msg, '', rcpttos)
             return "550 5.7.1 A single corporate From address is required"
         header_from = addresses[0][1].lower()
         envelope_from = str(mailfrom or "").strip().lower()
 
         if len(msg.get_all("From", [])) != 1 or not header_from.endswith("@" + CORPORATE_DOMAIN):
+            log_decision('rejected:from', msg, header_from, rcpttos)
             return "550 5.7.1 A single corporate From address is required"
 
         if not envelope_from or envelope_from != header_from:
+            log_decision('rejected:envelope', msg, header_from, rcpttos)
             return "550 5.7.1 Envelope sender must match the corporate From address"
 
-        if header_from == "administracja@zdrowapolskagroup.pl":
+        if header_from == site_config.GROUP_SENDER:
+            log_decision('group', msg, header_from, rcpttos)
             import group_submission
             return group_submission.handle(
                 msg, mailfrom, rcpttos, gateway_safety.normalize_sender,
@@ -327,6 +361,7 @@ class SubmissionSignatureServer(smtpd.SMTPServer):
         signatures = load_signatures()
         signature = signatures.get(header_from)
         if not signature:
+            log_decision('rejected:no-signature', msg, header_from, rcpttos)
             return "550 5.7.1 No employee signature is configured for this sender"
 
         gateway_safety.normalize_sender(msg, header_from)
@@ -336,10 +371,12 @@ class SubmissionSignatureServer(smtpd.SMTPServer):
             import profile_delivery
             candidate = profile_delivery.prepare(msg, signature, replace_text_part)
             if candidate is None:
+                log_decision('preserved:ambiguous-client-signature', msg, header_from, rcpttos)
                 reinject(mailfrom, rcpttos, smtp_bytes(msg))
                 return None
             msg = candidate
         if signature.get('enabled') is False:
+            log_decision('disabled', msg, header_from, rcpttos)
             reinject(mailfrom, rcpttos, smtp_bytes(msg))
             return None
         if recipient_policy.internal_only(msg, rcpttos):
@@ -350,22 +387,29 @@ class SubmissionSignatureServer(smtpd.SMTPServer):
                 optout = signature_optout.consume(staged, replace_text_part, signature)
                 if optout:
                     recipient_policy.remove_signature(staged, signature, replace_text_part)
+                    action = 'internal:optout'
                 else:
                     staged = recipient_policy.automatic_internal_message(staged, signature, replace_text_part)
+                    action = 'internal:no-signature'
             except mobile_choice.UnsafeSignature as error:
                 # Sender/route checks above have passed. Formatting must never
                 # block internal mail; keep the complete normalized original.
                 print('INTERNAL_SIGNATURE_PRESERVED reason=' + str(error), flush=True)
                 staged = msg
+                action = 'internal:preserved'
+            log_decision(action, msg, header_from, rcpttos)
             reinject(mailfrom, rcpttos, smtp_bytes(staged))
             return None
         optout = signature_optout.consume(msg, replace_text_part, signature)
         if optout:
             recipient_policy.remove_signature(msg, signature, replace_text_part)
+            action = 'optout'
         elif recipient_policy.internal_only(msg, rcpttos):
             msg = recipient_policy.automatic_internal_message(msg, signature, replace_text_part)
+            action = 'internal:no-signature'
         else:
-            apply_signature(msg, signature)
+            action = 'signed' if apply_signature(msg, signature) else 'signed:already-present'
+        log_decision(action, msg, header_from, rcpttos)
         reinject(mailfrom, rcpttos, smtp_bytes(msg))
         return None
 

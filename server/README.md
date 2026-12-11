@@ -5,7 +5,7 @@
 
 | Папка | Куди встановлюється |
 |---|---|
-| `opt/zp-sendas/` | `/opt/zp-sendas/` — фільтр підписів працівників, маршрут Workspace, сповіщення про недоставку, синхронізація профілів, Lublin/Krynki |
+| `opt/zp-sendas/` | `/opt/zp-sendas/` — фільтр підписів працівників, маршрут Workspace, сповіщення про недоставку, синхронізація профілів, амбулаторії (clinic_gateway.py — один модуль для Lublin, Krynki та нових) |
 | `opt/zp-signature-gateway/filter.py` | фільтр підписів клінік (працює у venv з aiosmtpd) |
 | `opt/zp-daily-audit/` | щоденний аудит |
 | `systemd/` | `/etc/systemd/system/` |
